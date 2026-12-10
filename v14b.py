@@ -1,0 +1,70 @@
+import numpy as np,pandas as pd,sys
+from collections import deque
+from sklearn.ensemble import HistGradientBoostingClassifier as H
+from sklearn.model_selection import GroupKFold
+from sklearn.metrics import roc_auc_score as auc
+tr=pd.read_csv("train.csv");te=pd.read_csv("test.csv");y=tr.label.values;n=len(y);g=np.arange(n)//300
+Z=np.load("base_cache_ctx.npz");LO,LT=Z["LO"],Z["LT"]
+lg=lambda p:np.log(np.clip(p,1e-4,1-1e-4)/(1-np.clip(p,1e-4,1-1e-4)))
+L=16;MAXS=int(sys.argv[1]) if len(sys.argv)>1 else 8
+def shift(a,b):
+    for k in range(1,MAXS+1):
+        if a[k:]==b[:-k]:return k
+        if b[k:]==a[:-k]:return -k
+    return 0
+def graph(S):
+    N=len(S);adj=[[] for _ in range(N)]
+    for i in range(N):
+        for j in range(i+1,min(N,i+L+1)):
+            k=shift(S[i],S[j])
+            if k:adj[i].append((j,k));adj[j].append((i,-k))
+    return adj
+def layout(adj):
+    N=len(adj);comp=-np.ones(N,int);pos=np.zeros(N)
+    c=0
+    for s in range(N):
+        if comp[s]>=0:continue
+        comp[s]=c;q=deque([s])
+        while q:
+            u=q.popleft()
+            for v,k in adj[u]:
+                if comp[v]<0:comp[v]=c;pos[v]=pos[u]+k;q.append(v)
+        c+=1
+    return comp,pos
+def feats(P,adj,comp,pos):
+    N=len(P);cols=[];df=pd.DataFrame({"c":comp,"p":pos})
+    gp=df.groupby("c")["p"];mn=gp.transform("min").values;mx=gp.transform("max").values;sz=gp.transform("size").values
+    p0=pos-mn;span=mx-mn
+    cols+= [p0,span,mx-pos,sz,np.where(span>0,p0/np.maximum(span,1),.5)]
+    idx=pd.Series(range(N)).groupby(comp).apply(list)
+    sm={bw:np.zeros((N,P.shape[1])) for bw in(1,2,4,8)}
+    for ids in idx:
+        ids=np.array(ids);pp=pos[ids];D=pp[:,None]-pp[None,:]
+        for bw in sm:
+            W=np.exp(-.5*(D/bw)**2);sm[bw][ids]=(W@P[ids])/W.sum(1,keepdims=True)
+    # directional (left / right) means
+    left=np.zeros((N,P.shape[1]));right=np.zeros((N,P.shape[1]))
+    for ids in idx:
+        ids=np.array(ids);pp=pos[ids];D=pp[:,None]-pp[None,:]
+        for M,out in(((D>0)&(D<=6),left),((D<0)&(D>=-6),right)):
+            W=M.astype(float);cnt=W.sum(1,keepdims=True);out[ids]=np.where(cnt>0,(W@P[ids])/np.maximum(cnt,1),P[ids])
+    return np.hstack([np.column_stack(cols)]+[sm[b] for b in sm]+[left,right,P])
+def nb(P,L2):
+    Q=np.pad(P,((L2,L2),(0,0)),mode='edge');return np.hstack([Q[L2+o:L2+o+len(P)] for o in range(-L2,L2+1)])
+adj=graph(list(tr.sequence.values));adjT=graph(list(te.sequence.values))
+comp,pos=layout(adj);compT,posT=layout(adjT)
+print("components",comp.max()+1,compT.max()+1,"max size",np.bincount(comp).max(),flush=True)
+mk=lambda:H(max_iter=200,learning_rate=.05,max_depth=3,l2_regularization=1)
+def run(X,XT):
+    o=np.zeros(n)
+    for a,b in GroupKFold(5).split(X,y,g):o[b]=mk().fit(X[a],y[a]).predict_proba(X[b])[:,1]
+    return o,mk().fit(X,y).predict_proba(XT)[:,1]
+X=np.hstack([feats(LO,adj,comp,pos),nb(LO,8)]);XT=np.hstack([feats(LT,adjT,compT,posT),nb(LT,8)])
+o1,p1=run(X,XT);print("stage1",round(auc(y,o1),4),flush=True)
+cur,curT,best=(o1,p1),None,None
+for st in(2,3):
+    l,lt=lg(cur[0])[:,None],lg(cur[1])[:,None]
+    X2=np.hstack([X,feats(l,adj,comp,pos),nb(l,8)]);XT2=np.hstack([XT,feats(lt,adjT,compT,posT),nb(lt,8)])
+    cur=run(X2,XT2);print("stage",st,round(auc(y,cur[0]),4),flush=True)
+    pd.DataFrame({"id":te.id,"label":cur[1]}).to_csv(f"submission_v14_s{st}.csv",index=False)
+np.save("oof_v14.npy",cur[0]);np.save("comp_v14.npy",comp)
