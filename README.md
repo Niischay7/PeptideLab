@@ -1,8 +1,10 @@
-# Peptide Classification: Baselines and Experiments
+# PeptideLab
+
+### Peptide Classification: Baselines and Experiments
 
 Exploratory work on a Kaggle-style **binary classification of 17-residue peptides** (ROC-AUC). This repository holds the full experiment trail: k-mer baselines, protein-language-model embeddings, fine-tuning runs, overlap-graph smoothing and roughly 40 submission variants.
 
-> Course project: Machine Learning (MLBA) Kaggle competition 2026. The cleaned final pipeline, which reaches CV AUC 0.846 and a public leaderboard score of 0.855, lives in [peptide-classification-plm-stacking](https://github.com/Niischay7/peptide-classification-plm-stacking).
+> Course project: Machine Learning (MLBA) Kaggle competition 2026. The cleaned final pipeline, which reaches CV AUC 0.846 and a public leaderboard score of 0.855, lives in [ProteinJigsaw](https://github.com/Niischay7/ProteinJigsaw).
 
 | | |
 |---|---|
